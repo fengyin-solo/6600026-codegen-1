@@ -75,7 +75,7 @@ export const useSequenceStore = defineStore('sequence', () => {
   function loadMockSequences() {
     sequences.value = [];
     for (const mock of MOCK_SEQUENCES) {
-      addSequence(mock.id, mock.name, mock.data);
+      addSequence(mock.id, mock.name, mock.data, mock.source);
     }
     selectedSeq1.value = MOCK_SEQUENCES[0].id;
     selectedSeq2.value = MOCK_SEQUENCES[1].id;
