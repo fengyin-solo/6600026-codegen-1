@@ -1,4 +1,4 @@
-import type { AlignmentResult, GCContent, PhyloNode } from '../types';
+import type { AlignmentResult, GCContent, PhyloNode, ParsedSequence, BaseComposition, SequenceOverview, Sequence } from '../types';
 
 /**
  * Needleman-Wunsch global alignment algorithm
@@ -319,6 +319,116 @@ function countGaps(a1: string, a2: string): number {
   return count;
 }
 
+export function parseBulkSequences(text: string, defaultSource: string = 'manual'): ParsedSequence[] {
+  const results: ParsedSequence[] = [];
+  const trimmed = text.trim();
+  if (!trimmed) return results;
+
+  if (trimmed.startsWith('>')) {
+    const entries = trimmed.split(/\n(?=>)/);
+    for (const entry of entries) {
+      const lines = entry.trim().split('\n');
+      if (lines.length < 2) continue;
+      const header = lines[0].replace(/^>\s*/, '').trim();
+      const namePart = header.split(/[|\t,;]/)[0].trim();
+      let source = defaultSource;
+      const parts = header.split(/[|\t,;]/);
+      if (parts.length > 1) {
+        source = parts[1].trim() || defaultSource;
+      }
+      const data = lines.slice(1).join('').replace(/\s+/g, '').toUpperCase();
+      if (data && /^[ACGT]+$/.test(data)) {
+        results.push({ name: namePart || `Sequence ${results.length + 1}`, data, source });
+      }
+    }
+  } else {
+    const lines = trimmed.split('\n').map(l => l.trim()).filter(l => l);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].replace(/\s+/g, '').toUpperCase();
+      if (/^[ACGT]+$/.test(line)) {
+        results.push({ name: `Sequence ${results.length + 1}`, data: line, source: defaultSource });
+      }
+    }
+  }
+
+  return results;
+}
+
+export function calculateBaseComposition(seq: string): BaseComposition {
+  const upper = seq.toUpperCase();
+  let a = 0, c = 0, g = 0, t = 0;
+  for (const ch of upper) {
+    if (ch === 'A') a++;
+    else if (ch === 'C') c++;
+    else if (ch === 'G') g++;
+    else if (ch === 'T') t++;
+  }
+  return { A: a, C: c, G: g, T: t };
+}
+
+export function calculateSequenceOverview(sequences: Sequence[]): SequenceOverview {
+  if (sequences.length === 0) {
+    return {
+      totalCount: 0,
+      totalLength: 0,
+      averageLength: 0,
+      minLength: 0,
+      maxLength: 0,
+      baseComposition: { A: 0, C: 0, G: 0, T: 0 },
+      gcContent: 0,
+      sourceDistribution: {},
+      lengthDistribution: []
+    };
+  }
+
+  const lengths = sequences.map(s => s.data.length);
+  const totalLength = lengths.reduce((a, b) => a + b, 0);
+  const minLength = Math.min(...lengths);
+  const maxLength = Math.max(...lengths);
+  const averageLength = Math.round(totalLength / sequences.length);
+
+  const merged = sequences.map(s => s.data).join('');
+  const comp = calculateBaseComposition(merged);
+  const gcTotal = comp.G + comp.C;
+  const totalBases = comp.A + comp.C + comp.G + comp.T;
+  const gcContent = totalBases > 0 ? Math.round((gcTotal / totalBases) * 10000) / 100 : 0;
+
+  const sourceDistribution: Record<string, number> = {};
+  for (const s of sequences) {
+    const src = s.source || 'unknown';
+    sourceDistribution[src] = (sourceDistribution[src] || 0) + 1;
+  }
+
+  const lengthDistribution = calculateLengthDistribution(lengths);
+
+  return {
+    totalCount: sequences.length,
+    totalLength,
+    averageLength,
+    minLength,
+    maxLength,
+    baseComposition: comp,
+    gcContent,
+    sourceDistribution,
+    lengthDistribution
+  };
+}
+
+function calculateLengthDistribution(lengths: number[]): { range: string; count: number }[] {
+  if (lengths.length === 0) return [];
+  const max = Math.max(...lengths);
+  const bucketSize = Math.max(1, Math.ceil(max / 5 / 50) * 50);
+  const buckets: Record<string, number> = {};
+  for (const len of lengths) {
+    const bucketStart = Math.floor(len / bucketSize) * bucketSize;
+    const range = `${bucketStart}-${bucketStart + bucketSize - 1}`;
+    buckets[range] = (buckets[range] || 0) + 1;
+  }
+  return Object.entries(buckets)
+    .sort((a, b) => parseInt(a[0]) - parseInt(b[0]))
+    .map(([range, count]) => ({ range, count }));
+}
+
 /**
  * Mock DNA sequences - COI gene fragments (~100bp each)
  * Realistic ACGT with ~2-15% differences between them
@@ -327,26 +437,31 @@ export const MOCK_SEQUENCES = [
   {
     id: 'human',
     name: 'Human (Homo sapiens)',
-    data: 'ATGCTTTCGACTATTTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTTTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTTATCAATAATATTATCAATTTTAGTGTAA'
+    data: 'ATGCTTTCGACTATTTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTTTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTTATCAATAATATTATCAATTTTAGTGTAA',
+    source: 'NCBI'
   },
   {
     id: 'chimp',
     name: 'Chimp (Pan troglodytes)',
-    data: 'ATGCTTTCGACTATTTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTTTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTTATCAATAATATTATCAATTTTAGTGTAA'
+    data: 'ATGCTTTCGACTATTTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTTTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTTATCAATAATATTATCAATTTTAGTGTAA',
+    source: 'NCBI'
   },
   {
     id: 'gorilla',
     name: 'Gorilla (Gorilla gorilla)',
-    data: 'ATGCTTTCGACTATCTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTCTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTCATCAATAATATTATCAATTTTAGTGCAA'
+    data: 'ATGCTTTCGACTATCTCGACATCTATTTTACTGGTCATCTTAGGAATCTGGGCAATGATCCAAAGATATCTTCAATTCGCCTTCTACTATGAACATACCATCAATAATTTTCTAATTTCAATTATACCTTTACCACTTGAAACATTAATCGATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCTATTTCAATAGTAGATCAACTCATTTTCATCAATAATATTATCAATTTTAGTGCAA',
+    source: 'Ensembl'
   },
   {
     id: 'mouse',
     name: 'Mouse (Mus musculus)',
-    data: 'ATGCTTTCGACTATCTCGACATCTATTTCACTAGTCATCTTAGGAATCTGGGCAATAATCCAAAGATATCTTCAATTCGCCTTCTACTCTGAACATACCATCAATAACTTTCTAATTTCAATTATACCTTTACCACTTGAAACATTAATCAATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCAATTTCAATAGTAGATCAACTCATTTTCATCAATAATATCATCAATTTTAGTGCAA'
+    data: 'ATGCTTTCGACTATCTCGACATCTATTTCACTAGTCATCTTAGGAATCTGGGCAATAATCCAAAGATATCTTCAATTCGCCTTCTACTCTGAACATACCATCAATAACTTTCTAATTTCAATTATACCTTTACCACTTGAAACATTAATCAATCGAAAAATTTTAACTCAATTAAGATTTTTTCCATCAACGGCAATTTCAATAGTAGATCAACTCATTTTCATCAATAATATCATCAATTTTAGTGCAA',
+    source: 'Ensembl'
   },
   {
     id: 'zebrafish',
     name: 'Zebrafish (Danio rerio)',
-    data: 'ATGATTTCGACTATCTCAACATCTATCTTACTAGTCATCTTAGGAATTTGGGCAATGATCCAAAGATACCTTCAATTCGCCTTCTACTCTGAACATACCATCAATAACTTTCTGATTTCAATTATGCCTTTACCATTGGAAACATTAATCAATCGAAAAATTTTAACTCAATTAAGGTTTTTTCCATCAACAGCAATTTCAATAGTAGATCAACTCATTTTCATCAACAATATCATCAATTTTAGTACAA'
+    data: 'ATGATTTCGACTATCTCAACATCTATCTTACTAGTCATCTTAGGAATTTGGGCAATGATCCAAAGATACCTTCAATTCGCCTTCTACTCTGAACATACCATCAATAACTTTCTGATTTCAATTATGCCTTTACCATTGGAAACATTAATCAATCGAAAAATTTTAACTCAATTAAGGTTTTTTCCATCAACAGCAATTTCAATAGTAGATCAACTCATTTTCATCAACAATATCATCAATTTTAGTACAA',
+    source: 'NCBI'
   }
 ];

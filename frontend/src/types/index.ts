@@ -1,8 +1,34 @@
 export interface Sequence {
   id: string;
   name: string;
-  data: string;  // ACGT nucleotides
+  data: string;
   length: number;
+  source: string;
+}
+
+export interface BaseComposition {
+  A: number;
+  C: number;
+  G: number;
+  T: number;
+}
+
+export interface ParsedSequence {
+  name: string;
+  data: string;
+  source?: string;
+}
+
+export interface SequenceOverview {
+  totalCount: number;
+  totalLength: number;
+  averageLength: number;
+  minLength: number;
+  maxLength: number;
+  baseComposition: BaseComposition;
+  gcContent: number;
+  sourceDistribution: Record<string, number>;
+  lengthDistribution: { range: string; count: number }[];
 }
 
 export interface AlignmentResult {

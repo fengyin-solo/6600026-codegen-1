@@ -1,13 +1,15 @@
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
-import type { Sequence, AlignmentResult, GCContent, PhyloNode } from '../types';
+import { ref, computed, type ComputedRef } from 'vue';
+import type { Sequence, AlignmentResult, GCContent, PhyloNode, SequenceOverview } from '../types';
 import {
   needlemanWunsch,
   smithWaterman,
   calculateGCContent,
   calculateDistanceMatrix,
   buildNJTree,
-  MOCK_SEQUENCES
+  MOCK_SEQUENCES,
+  parseBulkSequences,
+  calculateSequenceOverview
 } from '../utils/alignment';
 
 export const useSequenceStore = defineStore('sequence', () => {
@@ -27,13 +29,28 @@ export const useSequenceStore = defineStore('sequence', () => {
     return alignmentResult.value ? alignmentResult.value.score : 0;
   });
 
-  function addSequence(id: string, name: string, data: string) {
+  const overview: ComputedRef<SequenceOverview> = computed(() => {
+    return calculateSequenceOverview(sequences.value);
+  });
+
+  function addSequence(id: string, name: string, data: string, source: string = 'manual') {
+    const cleanData = data.toUpperCase().replace(/[^ACGT]/g, '');
     sequences.value.push({
       id,
       name,
-      data: data.toUpperCase().replace(/[^ACGT]/g, ''),
-      length: data.length
+      data: cleanData,
+      length: cleanData.length,
+      source
     });
+  }
+
+  function bulkImportSequences(text: string, defaultSource: string = 'manual'): number {
+    const parsed = parseBulkSequences(text, defaultSource);
+    for (const p of parsed) {
+      const id = 'seq-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6);
+      addSequence(id, p.name, p.data, p.source || defaultSource);
+    }
+    return parsed.length;
   }
 
   function removeSequence(id: string) {
@@ -89,11 +106,13 @@ export const useSequenceStore = defineStore('sequence', () => {
     selectedSeq2,
     alignmentIdentity,
     alignmentScore,
+    overview,
     addSequence,
     removeSequence,
     runAlignment,
     loadMockSequences,
     buildTree,
-    analyzeGC
+    analyzeGC,
+    bulkImportSequences
   };
 });
